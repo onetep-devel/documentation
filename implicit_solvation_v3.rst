@@ -1,3 +1,5 @@
+.. _solvent_and_electrolyte_model:
+
 ====================================
 Solvent and Electrolyte Model
 ====================================
@@ -38,6 +40,8 @@ Solvent and Electrolyte Model
   may not agree with earlier versions. If you need full compatibility
   with versions before 6.1.3, set ``is_apolar_sasa_definition`` to
   ``isodensity``.
+
+.. _implicit_solvent_overview:
 
 Overview of capabilities
 ========================

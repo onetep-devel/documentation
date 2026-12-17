@@ -17,6 +17,7 @@ At this moment, the following key algorithms have been GPU ported:
  - fast density (see :ref:`user_fast_density`),
  - fast local potential integrals (see :ref:`user_fast_locpot_int`),
  - fast NGWF gradient (see :ref:`user_fast_ngwf_gradient`),
+ - implicit solvation (see :ref:`solvent_and_electrolyte_model`, :ref:`gpu_solvation`)
  - Hartree-Fock exchange (not completely),
  - sparse matrix products (now available, further optimisation needed).
  - dense linear algebra (via ELSI interface, optimisation is in progress).
@@ -91,11 +92,11 @@ substantial, so do not worry.
  - ``-DGPU_DGEMM`` to use GPUs for sparse matrix products.
 
 For calculations involving dense linear algebra, theere may be an advantage to using
-the ELPA routines via the ELSI interface. Please note that these routines require 
-both ELPA and ELSI to be compiled with an appropriate compiler, ELSI to be linked to 
+the ELPA routines via the ELSI interface. Please note that these routines require
+both ELPA and ELSI to be compiled with an appropriate compiler, ELSI to be linked to
 ELPA at compile time (guidance can be found in the ELSI documentation), and ONETEP
-needs to be linked to both libraries and passed the ``-DELSI`` flag at compile time. 
-An example of configuring ONETEP with ELSI and ELPA can be found in 
+needs to be linked to both libraries and passed the ``-DELSI`` flag at compile time.
+An example of configuring ONETEP with ELSI and ELPA can be found in
 ``config/conf.isambardai_elsi.nvfortran.acc``.
 
  - ``-DGPU_ELPA`` to use ELPA GPU routines via the ELSI interface.
@@ -138,143 +139,164 @@ Results will go into a directory called ``resmon``. This lets you easily
 monitor the utilisation of the GPU(s) and GPU memory use. GPU OOM scenarios
 are difficult to debug, and this can help.
 
+.. _gpu_control:
+
 Control over GPU acceleration
 =============================
 
+TL;DR version: you probably want to pass this string (as one line):
+
+``-DGPU_ACC -DGPU_FFT_CUFFT_ACC -DDLMG_OPENACC -DDLMG_OPENACC_USE_DEVICE_MPI -DGPU_SOLVATION -DGPU_DGEMM``.
+
 The following compile-time options are recognized by the GPU port.
 
-+--------------------------+-----------------------------------------------------------+
-| Option                   | Effect                                                    |
-+==========================+===========================================================+
-| ``-DGPU_ACC``            | Enables OpenACC, and thus the GPU port. Required.         |
-+--------------------------+-----------------------------------------------------------+
-| ``-DGPU_FFT_CUFFT_ACC``  | Uses GPUs (via cuFFT, controlled via OpenACC) for Fourier |
-|                          |                                                           |
-|                          | interpolation and Fourier filtering in fast density and   |
-|                          |                                                           |
-|                          | fast local potential integrals. Does not affect the rest  |
-|                          |                                                           |
-|                          | of ONETEP. By moving adjacent operations to the GPU,      |
-|                          |                                                           |
-|                          | host to device copyin, and device to host copyout can be  |
-|                          |                                                           |
-|                          | avoided. Highly recommended.                              |
-+--------------------------+-----------------------------------------------------------+
-| ``-DGPU_FFT_CUFFT_CUDA`` | An alternative to ``-DGPU_FFT_CUFFT_ACC`` which uses a    |
-|                          |                                                           |
-|                          | CUDA (rather than an OpenACC) backend to cuFFT.           |
-|                          |                                                           |
-|                          | In some scenarios it can offer a modest advantage over    |
-|                          |                                                           |
-|                          | ``-DGPU_FFT_CUFFT_ACC``, but it has not been tested as    |
-|                          |                                                           |
-|                          | thoroughly. Requires CUDA Fortran. Starting in v8.0, this |
-|                          |                                                           |
-|                          | option has been _deprecated_. Use ``-DGPU_FFT_CUFFT_ACC`` |
-|                          | instead.                                                  |
-+--------------------------+-----------------------------------------------------------+
-| ``-DGPU_DGEMM``          | Moves ``DGEMM()`` operations in ``sparse_product()`` to   |
-|                          |                                                           |
-|                          | cuBLAS. Reduces the default value of ``dense_threshold``  |
-|                          |                                                           |
-|                          | from 0.10 to 0.05.                                        |
-|                          |                                                           |
-|                          | This is a naive approach to porting sparse matrix         |
-|                          |                                                           |
-|                          | multiplications to GPUs. Anytime dense blocks that are    |
-|                          |                                                           |
-|                          | larger than 256x256 are multiplied, (this default size can|
-|                          |                                                           |
-|                          | be controlled through ``gpu_min_block_size``) the         |
-|                          |                                                           |
-|                          | multiplication is offloaded to the GPU(s). This is only   |
-|                          |                                                           |
-|                          | modestly faster than CPU BLAS because of copyin and       |
-|                          |                                                           |
-|                          | copyout. The associated reduction in ``dense_threshold``  | 
-|                          |                                                           |
-|                          | helps move more matmuls to the GPU.                       |
-|                          |                                                           |
-|                          | If your nodes have a lot of CPU power compared to GPU     |
-|                          |                                                           |
-|                          | power, this might not be advantageous at all. However,    |
-|                          |                                                           |
-|                          | if you have a lot of GPU power, this can speed sparse     |
-|                          |                                                           |
-|                          | algebra substantially.                                    |
-|                          |                                                           |
-|                          | For instance, with H100 cards it's likely to help.        |
-|                          |                                                           |
-|                          | With A100 cards it may help if you don't have very many   |
-|                          |                                                           |
-|                          | cores on a node (e.g. 64 or 48). On a desktop machine     |
-|                          |                                                           |
-|                          | with ~10 cores, it's likely to help even with a less      |
-|                          |                                                           |
-|                          | powerful GPU. You might want to measure with and without  |
-|                          |                                                           |
-|                          | this setting to see if it helps with performance on your  |
-|                          |                                                           |
-|                          | machine. If you find good speed-ups, you may consider     |
-|                          |                                                           |
-|                          | reducing ``dense_threshold`` further, e.g. to 1.e-6 (do   |
-|                          |                                                           |
-|                          | not set it to 0.0 or the code will also multiply blocks   |
-|                          |                                                           |
-|                          | which consist only of zeros and this is unnecessary).     |
-+--------------------------+-----------------------------------------------------------+
-| ``-DGPU_SPARSE``         | This enables the same type of functionality as            |
-|                          |                                                           |
-|                          | ``-DGPU_DGEMM`` but with additional book-keeping to avoid |
-|                          |                                                           |
-|                          | transfering matrix blocks to and from the GPU more than   |
-|                          |                                                           |
-|                          | is actually necessary. To help keeping track of things    |
-|                          |                                                           |
-|                          | only two types of matrix blocks are accepted: dense (all  |
-|                          |                                                           |
-|                          | entries filled) or blank (all entries zero and so the     |
-|                          |                                                           |
-|                          | block can be skipped). To automate this ``-DGPU_SPARSE``  |
-|                          |                                                           |
-|                          | sets ``dense_threshold`` to 1.e-6 by default. Do not set  |
-|                          |                                                           |
-|                          | it to 0.0 for the reason explained in ``-DGPU_DGEMM``.    |
-|                          |                                                           |
-|                          | The speed-ups achieved with either ``-DGPU_DGEMM`` or     |
-|                          |                                                           |
-|                          | ``-DGPU_SPARSE`` are usually similar but also hardware    |
-|                          |                                                           |
-|                          | dependent, so some testing is required to achieve         |
-|                          |                                                           |
-|                          | optimal performance.                                      |
-+--------------------------+-----------------------------------------------------------+
-| ``-DGPU_ELPA``           | Moves dense linear algebra operations to the GPU in the   |
-|                          |                                                           |
-|                          | ``dense_eigensolve`` routine. Please note, this option    |
-|                          |                                                           |
-|                          | requires ONETEP to be compiled using the ``-DELSI`` flag  |
-|                          |                                                           |
-|                          | and linked to suitable ELSI and ELPA libraries.           |
-|                          |                                                           |
-|                          | These routines are still a work in progress, and thus may |
-|                          |                                                           |
-|                          | not yield any speed-up for small systems.                 |
-+--------------------------+-----------------------------------------------------------+
-| ``-DGPU_A100``           | Forces the GPU port of Hartree-Fock exchange to use an    |
-|                          |                                                           |
-|                          | alternative parallelisation scheme, suitable for A100     |
-|                          |                                                           |
-|                          | cards. Use this if you have A100 GPUs or if you experience|
-|                          |                                                           |
-|                          | deadlocks when using HFx on GPUs.                         |
-|                          |                                                           |
-|                          | Otherwise, you probably do not need this, although it     |
-|                          |                                                           |
-|                          | may be beneficial to check if it improves performance.    |
-|                          |                                                           |
-|                          | Ignored outside of Hartree-Fock exchange.                 |
-+--------------------------+-----------------------------------------------------------+
++-----------------------------------+-----------------------------------------------------------+
+| Option                            | Effect                                                    |
++===================================+===========================================================+
+| ``-DGPU_ACC``                     | Enables OpenACC, and thus the GPU port. Required.         |
++-----------------------------------+-----------------------------------------------------------+
+| ``-DGPU_FFT_CUFFT_ACC``           | Uses GPUs (via cuFFT, controlled via OpenACC) for Fourier |
+|                                   |                                                           |
+|                                   | interpolation and Fourier filtering in fast density and   |
+|                                   |                                                           |
+|                                   | fast local potential integrals. Does not affect the rest  |
+|                                   |                                                           |
+|                                   | of ONETEP. By moving adjacent operations to the GPU,      |
+|                                   |                                                           |
+|                                   | host to device copyin, and device to host copyout can be  |
+|                                   |                                                           |
+|                                   | avoided. Highly recommended.                              |
++-----------------------------------+-----------------------------------------------------------+
+| ``-DGPU_FFT_CUFFT_CUDA``          | An alternative to ``-DGPU_FFT_CUFFT_ACC`` which uses a    |
+|                                   |                                                           |
+|                                   | CUDA (rather than an OpenACC) backend to cuFFT.           |
+|                                   |                                                           |
+|                                   | In some scenarios it can offer a modest advantage over    |
+|                                   |                                                           |
+|                                   | ``-DGPU_FFT_CUFFT_ACC``, but it has not been tested as    |
+|                                   |                                                           |
+|                                   | thoroughly. Requires CUDA Fortran. Starting in v8.0, this |
+|                                   |                                                           |
+|                                   | option has been _deprecated_. Use ``-DGPU_FFT_CUFFT_ACC`` |
+|                                   | instead.                                                  |
++-----------------------------------+-----------------------------------------------------------+
+| ``-DDLMG_OPENACC``                | Turns on GPU acceleration of DL_MG (solvation).           |
+|                                   |                                                           |
++-----------------------------------+-----------------------------------------------------------+
+| ``-DDLMG_OPENACC_USE_DEVICE_MPI`` | Ensures communication in the GPU port of DL_MG is done    |
+|                                   |                                                           |
+|                                   | directly between GPUs. Absolutely necessary to get good   |
+|                                   |                                                           |
+|                                   | performance fom ``-DDLMG_OPENACC``.                       |
++-----------------------------------+-----------------------------------------------------------+
+| ``-DGPU_SOLVATION``               | Uses the GPU for solvation-related operations inside      |
+|                                   |                                                           |
+|                                   | ONETEP itself (rather than DL_MG). Currently this only    |
+|                                   |                                                           |
+|                                   | applies to the calculation of boundary conditions in OBCs.|
++-----------------------------------+-----------------------------------------------------------+
+| ``-DGPU_DGEMM``                   | Moves ``DGEMM()`` operations in ``sparse_product()`` to   |
+|                                   |                                                           |
+|                                   | cuBLAS. Reduces the default value of ``dense_threshold``  |
+|                                   |                                                           |
+|                                   | from 0.10 to 0.05.                                        |
+|                                   |                                                           |
+|                                   | This is a naive approach to porting sparse matrix         |
+|                                   |                                                           |
+|                                   | multiplications to GPUs. Anytime dense blocks that are    |
+|                                   |                                                           |
+|                                   | larger than 256x256 are multiplied, (this default size can|
+|                                   |                                                           |
+|                                   | be controlled through ``gpu_min_block_size``) the         |
+|                                   |                                                           |
+|                                   | multiplication is offloaded to the GPU(s). This is only   |
+|                                   |                                                           |
+|                                   | modestly faster than CPU BLAS because of copyin and       |
+|                                   |                                                           |
+|                                   | copyout. The associated reduction in ``dense_threshold``  |
+|                                   |                                                           |
+|                                   | helps move more matmuls to the GPU.                       |
+|                                   |                                                           |
+|                                   | If your nodes have a lot of CPU power compared to GPU     |
+|                                   |                                                           |
+|                                   | power, this might not be advantageous at all. However,    |
+|                                   |                                                           |
+|                                   | if you have a lot of GPU power, this can speed sparse     |
+|                                   |                                                           |
+|                                   | algebra substantially.                                    |
+|                                   |                                                           |
+|                                   | For instance, with H100 cards it's likely to help.        |
+|                                   |                                                           |
+|                                   | With A100 cards it may help if you don't have very many   |
+|                                   |                                                           |
+|                                   | cores on a node (e.g. 64 or 48). On a desktop machine     |
+|                                   |                                                           |
+|                                   | with ~10 cores, it's likely to help even with a less      |
+|                                   |                                                           |
+|                                   | powerful GPU. You might want to measure with and without  |
+|                                   |                                                           |
+|                                   | this setting to see if it helps with performance on your  |
+|                                   |                                                           |
+|                                   | machine. If you find good speed-ups, you may consider     |
+|                                   |                                                           |
+|                                   | reducing ``dense_threshold`` further, e.g. to 1.e-6 (do   |
+|                                   |                                                           |
+|                                   | not set it to 0.0 or the code will also multiply blocks   |
+|                                   |                                                           |
+|                                   | which consist only of zeros and this is unnecessary).     |
++-----------------------------------+-----------------------------------------------------------+
+| ``-DGPU_SPARSE``                  | This enables the same type of functionality as            |
+|                                   |                                                           |
+|                                   | ``-DGPU_DGEMM`` but with additional book-keeping to avoid |
+|                                   |                                                           |
+|                                   | transfering matrix blocks to and from the GPU more than   |
+|                                   |                                                           |
+|                                   | is actually necessary. To help keeping track of things    |
+|                                   |                                                           |
+|                                   | only two types of matrix blocks are accepted: dense (all  |
+|                                   |                                                           |
+|                                   | entries filled) or blank (all entries zero and so the     |
+|                                   |                                                           |
+|                                   | block can be skipped). To automate this ``-DGPU_SPARSE``  |
+|                                   |                                                           |
+|                                   | sets ``dense_threshold`` to 1.e-6 by default. Do not set  |
+|                                   |                                                           |
+|                                   | it to 0.0 for the reason explained in ``-DGPU_DGEMM``.    |
+|                                   |                                                           |
+|                                   | The speed-ups achieved with either ``-DGPU_DGEMM`` or     |
+|                                   |                                                           |
+|                                   | ``-DGPU_SPARSE`` are usually similar but also hardware    |
+|                                   |                                                           |
+|                                   | dependent, so some testing is required to achieve         |
+|                                   |                                                           |
+|                                   | optimal performance.                                      |
++-----------------------------------+-----------------------------------------------------------+
+| ``-DGPU_ELPA``                    | Moves dense linear algebra operations to the GPU in the   |
+|                                   |                                                           |
+|                                   | ``dense_eigensolve`` routine. Please note, this option    |
+|                                   |                                                           |
+|                                   | requires ONETEP to be compiled using the ``-DELSI`` flag  |
+|                                   |                                                           |
+|                                   | and linked to suitable ELSI and ELPA libraries.           |
+|                                   |                                                           |
+|                                   | These routines are still a work in progress, and thus may |
+|                                   |                                                           |
+|                                   | not yield any speed-up for small systems.                 |
++-----------------------------------+-----------------------------------------------------------+
+| ``-DGPU_A100``                    | Forces the GPU port of Hartree-Fock exchange to use an    |
+|                                   |                                                           |
+|                                   | alternative parallelisation scheme, suitable for A100     |
+|                                   |                                                           |
+|                                   | cards. Use this if you have A100 GPUs or if you experience|
+|                                   |                                                           |
+|                                   | deadlocks when using HFx on GPUs.                         |
+|                                   |                                                           |
+|                                   | Otherwise, you probably do not need this, although it     |
+|                                   |                                                           |
+|                                   | may be beneficial to check if it improves performance.    |
+|                                   |                                                           |
+|                                   | Ignored outside of Hartree-Fock exchange.                 |
++-----------------------------------+-----------------------------------------------------------+
 
 There are two runtime options (specified in the input file) that control
 the GPU port:
@@ -290,7 +312,7 @@ the GPU port:
    threads it is often possible to saturate the GPU.
 
  - ``gpu_min_block_size`` -- can be used to control the matrix block dimensions
-   (default is 256) above which the corresponding block matrix multiplications is 
+   (default is 256) above which the corresponding block matrix multiplications is
    offloaded to the GPU. This is operative if ONETEP is compiled with ``-DGPU_DGEMM``
    or ``-DGPU_SPARSE``.
 
@@ -318,19 +340,31 @@ Dense Linear Algebra
 ====================
 
 ONETEP utilises the ELSI interface to perform dense linear algebra operations on GPUs.
-Currently, only ELPA routines are supported on GPUs. This is expected to be expanded 
-to incorporate additional solvers in the future. This option is enabled using the 
+Currently, only ELPA routines are supported on GPUs. This is expected to be expanded
+to incorporate additional solvers in the future. This option is enabled using the
 ``-DGPU_ELSI`` and ``-DGPU_ELPA`` compile-time flags. This approach does require the
 ELPA and ELSI libraries to be correctly cross compiled using an appropriate compiler
-and linked to ONETEP. Although not a difficult task, it is recommended to build ELPA 
+and linked to ONETEP. Although not a difficult task, it is recommended to build ELPA
 and ELSI with the relevant Fortran test suites to catch any issues early. Instructions
 for building and linking the ELPA and ELSI libraries can be found in the respective
-documentation. An example of modifying a configuration file to support ELPA calculations 
+documentation. An example of modifying a configuration file to support ELPA calculations
 the ELSI interface on GH200 nodes can be found in ``config/conf.isambardai_elsi.nvfortran.acc``.
 
-In addition, a debugging option is also available for ELPA GPU runs via the ``-DGPU_ELPA_DEBUG`` 
+In addition, a debugging option is also available for ELPA GPU runs via the ``-DGPU_ELPA_DEBUG``
 compile-time flag. This enables additional sanity checks and can help diagnose any issues.
 This option may reduce performace, so should only be used for troubleshooting.
+
+.. _gpu_solvation:
+
+Solvation
+=========
+
+Two main components of implicit solvation in ONETEP have been ported to GPUs.
+The first one is the multigrid solver (DL_MG), ported by Lucian Anton. The second
+is the calculation of boundary conditions (relevant only in open-boundary conditions, (OBCs)),
+ported by Jacek Dziedzic. These ports do work in isolation from one another, but
+will perform best when they are used together. See :ref:`gpu_control` for how to
+turn them on at compile time.
 
 State of the art
 ================
